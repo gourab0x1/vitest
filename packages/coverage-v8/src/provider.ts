@@ -30,6 +30,9 @@ export interface ScriptCoverageWithOffset extends Profiler.ScriptCoverage {
 
   /** Whether script ran outside Vite, e.g. in sub-processes or worker threads */
   isExtendedContext?: boolean
+
+  /** Whether script ran outside Vite's transform pipeline inside the worker (e.g. createRequire or external import) */
+  isExternal?: boolean
 }
 
 type AstNode = Parameters<NonNullable<CoverageV8Options['ignoreNode']>>[0]
@@ -88,9 +91,10 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
       onFileRead(coverage) {
         for (const script of coverage.result) {
           const isExtendedContext = autoAttachSubprocess && script.isExtendedContext
+          const isExternal = isExtendedContext || script.isExternal
 
-          // Same file can run in both module runner and child process, but with different source code
-          const key = isExtendedContext ? `extended-context:${script.url}` : script.url
+          // Same file can run in both module runner and child process or native require, but with different source code
+          const key = isExternal ? `external:${script.url}` : script.url
 
           const previous = mergedScripts.get(key)
           const merged: typeof script = mergeScriptCovs(previous ? [previous, script] : [script])
@@ -99,6 +103,10 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
 
           if (isExtendedContext) {
             merged.isExtendedContext = true
+          }
+
+          if (script.isExternal) {
+            merged.isExternal = true
           }
 
           mergedScripts.set(key, merged)
@@ -418,10 +426,10 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
     url: string,
     onTransform: (
       filepath: string,
-      isExtendedContext?: ScriptCoverageWithOffset['isExtendedContext'],
+      isExternal?: boolean,
     ) => Promise<Vite.TransformResult | undefined | null>,
     functions: Profiler.FunctionCoverage[] = [],
-    isExtendedContext: ScriptCoverageWithOffset['isExtendedContext'] = false,
+    isExternal: boolean = false,
   ): Promise<{
     code: string
     map?: Vite.Rollup.SourceMap
@@ -431,7 +439,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
       ? url.slice(8)
       : removeStartsWith(url, FILE_PROTOCOL)
     // TODO: do we still need to "catch" here? why would it fail?
-    const transformResult = await onTransform(filepath, isExtendedContext).catch(() => null)
+    const transformResult = await onTransform(filepath, isExternal).catch(() => null)
 
     const map = transformResult?.map as Vite.Rollup.SourceMap | undefined
     const code = transformResult?.code
@@ -470,11 +478,8 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
     project: TestProject = this.ctx.getRootProject(),
     environment: string,
   ): Promise<CoverageMap> {
-    const onTransform = async (
-      filepath: string,
-      isExtendedContext: ScriptCoverageWithOffset['isExtendedContext'] = false,
-    ) => {
-      const result = await this.transformFile(filepath, project, environment, !isExtendedContext)
+    const onTransform = async (filepath: string, isExternal: boolean = false) => {
+      const result = await this.transformFile(filepath, project, environment, !isExternal)
       if (result && project.isBrowserEnabled()) {
         return { ...result, code: `${result.code}// <inline-source-map>` }
       }
@@ -518,7 +523,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
       }
 
       await Promise.all(
-        chunk.map(async ({ url, functions, startOffset, isExtendedContext }) => {
+        chunk.map(async ({ url, functions, startOffset, isExtendedContext, isExternal }) => {
           let timeout: ReturnType<typeof setTimeout> | undefined
           let start: number | undefined
 
@@ -530,7 +535,12 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
             )
           }
 
-          const sources = await this.getSources(url, onTransform, functions, isExtendedContext)
+          const sources = await this.getSources(
+            url,
+            onTransform,
+            functions,
+            Boolean(isExtendedContext || isExternal),
+          )
 
           coverageMap.merge(await this.remapCoverage(url, startOffset, sources, functions))
 

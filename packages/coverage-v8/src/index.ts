@@ -60,8 +60,11 @@ const mod: CoverageProviderModule & {
     // Reduce amount of data sent over rpc by doing some early result filtering
     for (const entry of coverage.result as ScriptCoverageWithOffset[]) {
       if (filterResult(entry)) {
-        entry.startOffset =
-          options?.moduleExecutionInfo?.get(normalize(fileURLToPath(entry.url)))?.startOffset || 0
+        const executionInfo = options?.moduleExecutionInfo?.get(normalize(fileURLToPath(entry.url)))
+        entry.startOffset = executionInfo?.startOffset || 0
+        if (options?.moduleExecutionInfo && (!executionInfo || executionInfo.external)) {
+          entry.isExternal = true
+        }
 
         result.push(entry)
       }

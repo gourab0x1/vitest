@@ -11,7 +11,7 @@ export function getCoverageFilesDirectory(
 export interface RuntimeCoverageModuleLoader {
   import: (id: string) => Promise<{ default: RuntimeCoverageProviderModule }>
   isBrowser?: boolean
-  moduleExecutionInfo?: Map<string, { startOffset: number }>
+  moduleExecutionInfo?: Map<string, { startOffset: number; external?: boolean }>
 }
 
 export interface RuntimeCoverageProviderModule {
@@ -35,7 +35,7 @@ export interface RuntimeCoverageProviderModule {
    * Executed on after each run in the worker thread. Possible to return a payload passed to the provider
    */
   takeCoverage?: (runtimeOptions?: {
-    moduleExecutionInfo?: Map<string, { startOffset: number }>
+    moduleExecutionInfo?: Map<string, { startOffset: number; external?: boolean }>
     coverageFilesDirectory: string
   }) => unknown | Promise<unknown>
 
